@@ -11,6 +11,11 @@ You can choose your own battery percentage threshold for the notification.
 
 ![settings](images/settings.png)
 
+## Bluetooth tablets
+
+On macOS, with OpenTabletDriver 0.6.x, this plugin also adds support for the Wacom Intuos4 Wireless (PTK-540WL) over its built-in Bluetooth, including its battery status.
+Pair the tablet in the Bluetooth settings of macOS, then enable `Wireless Kit Daemon` as described in [How to setup](#how-to-setup). OpenTabletDriver will detect it the same way it does over USB.
+
 ## Dependencies
 
 ### For All Platforms

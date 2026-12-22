@@ -9,6 +9,7 @@ using OpenTabletDriver.Plugin.Devices;
 using System.Collections.Immutable;
 using WirelessKitAddon.Lib;
 using WirelessKitAddon.Interfaces;
+using WirelessKitAddon.Bluetooth;
 
 #if OTD06
 
@@ -55,6 +56,9 @@ namespace WirelessKitAddon
 
         private InputDevice? _device;
 
+        // Only set when the tablet is connected over Bluetooth, this device is not owned by us
+        private InputDevice? _bluetoothDevice;
+
         #endregion
 
         #region Initialization
@@ -78,8 +82,15 @@ namespace WirelessKitAddon
                 if (OutputMode == null)
                     return;
 
+                _bluetoothDevice = tabletTree?.InputDevices.FirstOrDefault(device => device.Endpoint is BluetoothTabletEndpoint);
+
                 // Tablet needs to be handled differently depending on whether it's in wireless mode or not
-                if (tablet.Identifiers.Any(identifier => identifier.VendorID == WACOM_VID &&
+                if (_bluetoothDevice != null)
+                {
+                    HandleBluetoothTablet(_bluetoothDevice);
+                    return;
+                }
+                else if (tablet.Identifiers.Any(identifier => identifier.VendorID == WACOM_VID &&
                                                          identifier.ProductID == WIRELESS_KIT_PID))
                     HandleWirelessKit(_driver);
                 // Any of the tablets identifiers PID matches the supported && vendorID is Wacom's vendorID
@@ -124,6 +135,26 @@ namespace WirelessKitAddon
             var matches = GetMatchingDevices(driver, Tablet!.Properties, device.Identifier);
 
             HandleMatch(driver, matches);
+        }
+
+        private void HandleBluetoothTablet(InputDevice device)
+        {
+            BringToDaemon();
+
+            if (_daemon == null || _instance == null)
+                return;
+
+            // The battery status is part of the packets already being read by OpenTabletDriver
+            var endpoint = (BluetoothTabletEndpoint)device.Endpoint;
+            endpoint.BatteryChanged += OnBluetoothBatteryChanged;
+            device.ConnectionStateChanged += OnConnectionStateChanged;
+
+            if (endpoint.Battery is BluetoothBattery battery)
+                OnBluetoothBatteryChanged(battery);
+
+            _ = Task.Run(SetupTrayIcon);
+
+            Log.Write("Wireless Kit Addon", $"Now handling Bluetooth battery reports for {_instance.Name}", LogLevel.Info);
         }
 
         private bool HandleMatch(Driver driver, IEnumerable<IDeviceEndpoint> matches)
@@ -259,6 +290,18 @@ namespace WirelessKitAddon
                 Initialize(_driver, _tablet);
         }
 
+        private void OnBluetoothBatteryChanged(BluetoothBattery battery)
+        {
+            if (_instance is not WirelessKitInstance instance)
+                return;
+
+            instance.BatteryLevel = battery.Level;
+            instance.IsCharging = battery.IsCharging;
+            instance.IsConnected = true;
+
+            _daemon?.Update(instance);
+        }
+
         private void OnConnectionStateChanged(object? sender, bool connected)
         {
             if (connected == false) // Pre-Dispose on disconnect
@@ -286,6 +329,13 @@ namespace WirelessKitAddon
 
         private void StopHandling()
         {
+            if (_bluetoothDevice != null)
+            {
+                ((BluetoothTabletEndpoint)_bluetoothDevice.Endpoint).BatteryChanged -= OnBluetoothBatteryChanged;
+                _bluetoothDevice.ConnectionStateChanged -= OnConnectionStateChanged;
+                _bluetoothDevice = null;
+            }
+
             // Daemon remove will just be replaced by a rpc dispose when the daemon will get nuked
             if (_instance != null && _daemon != null)
             {
